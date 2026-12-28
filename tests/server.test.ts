@@ -10,10 +10,10 @@ const conversation = (reply: string) => [
 ];
 
 let rows: unknown[];
-let children: Partial<Record<string, number>>;
+let children: { status: string; createdAt: number }[];
 let replies: string[];
 let requests: number;
-/** When set, timeline and count calls wait for it, so a test can act mid-request. */
+/** When set, timeline and list calls wait for it, so a test can act mid-request. */
 let gate: Promise<void> | null;
 const realFetch = globalThis.fetch;
 
@@ -30,7 +30,7 @@ function hold(): () => void {
 
 beforeEach(() => {
 	rows = conversation("Fixed it. Should I run the tests?");
-	children = {};
+	children = [];
 	gate = null;
 	replies = [];
 	requests = 0;
@@ -54,9 +54,9 @@ function host(): FakePluginHost {
 					await gate;
 					return { rows, timelinePage: { hasOlderRows: false, olderCursor: null } };
 				},
-				count: async (args) => {
+				list: async (args) => {
 					await gate;
-					return { total: args?.parentThreadId === T && args.status ? (children[args.status] ?? 0) : 0 };
+					return args?.parentThreadId === T ? children.map((child, i) => makeThreadResponse({ id: `thr_child${i}`, parentThreadId: T, ...child } as never)) : [];
 				},
 				get: async () => makeThreadResponse({ id: T, status: "idle" }),
 			},
@@ -169,7 +169,7 @@ test("a worker thread is told to answer with the JSON the library reads", async 
 		sdk: {
 			threads: {
 				timeline: async () => ({ rows, timelinePage: { hasOlderRows: false, olderCursor: null } }),
-				count: async () => ({ total: 0 }),
+				list: async () => [],
 				get: async () => makeThreadResponse({ id: T, status: "idle" }),
 				spawn: async (args) => {
 					prompt = String(args?.prompt);
@@ -220,22 +220,38 @@ test("a record in the old one-text format is dropped and the thread asks again",
 	assert.equal(await shown(second), "run the tests");
 });
 
-test("skips a parent whose child threads are still running", async () => {
+test("skips a parent whose turn started a child that still runs", async () => {
 	const current = host();
 	await plugin(current.bb);
 	for (const status of ["active", "starting", "pending"]) {
-		children = { [status]: 1 };
+		children = [{ status, createdAt: Date.now() }];
 		await idle(current);
 		assert.equal(await lastOutcome(current), "skipped: child threads running", status);
 	}
 	assert.equal(requests, 0);
-	children = { idle: 3, error: 1 };
+	children = ["idle", "error"].map((status) => ({ status, createdAt: Date.now() }));
 	replies.push('{"suggestion": "run the tests"}');
 	await idle(current);
 	assert.equal(await shown(current), "run the tests");
 });
 
-test("a turn that starts while children are counted makes no request", async () => {
+test("a child of an earlier turn does not stop the suggestion", async () => {
+	const current = host();
+	await plugin(current.bb);
+	children = [{ status: "active", createdAt: Date.now() - 60_000 }];
+	await idle(current);
+	assert.equal(await lastOutcome(current), "skipped: child threads running", "the start of the turn is unknown after a reload");
+	await current.harness.emitThreadEvent("thread.active", { thread: makeThreadResponse({ id: T, status: "active" }) });
+	replies.push('{"suggestion": "run the tests"}');
+	await idle(current);
+	assert.equal(await shown(current), "run the tests");
+	await current.harness.emitThreadEvent("thread.active", { thread: makeThreadResponse({ id: T, status: "active" }) });
+	children.push({ status: "starting", createdAt: Date.now() });
+	await idle(current);
+	assert.equal(await lastOutcome(current), "skipped: child threads running");
+});
+
+test("a turn that starts while children are read makes no request", async () => {
 	const current = host();
 	await plugin(current.bb);
 	const release = hold();

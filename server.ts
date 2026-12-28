@@ -88,8 +88,8 @@ const MAX_TIMELINE_PAGES = 5;
 const MIN_ANSWER_CHARS = 20;
 const MODEL_SELECTION_KEY = "model-selection";
 const STORED_PREFIX = "suggestion:";
-/** A child in any of these is queued, starting or running, so its parent is not done. */
-const CHILD_WORKING_STATUSES = ["pending", "starting", "active"] as const;
+/** A child in any of these is queued, starting or running. */
+const CHILD_WORKING_STATUSES: readonly string[] = ["pending", "starting", "active"];
 /** Records of threads deleted while the plugin was not loaded are dropped after this. */
 const STORED_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** Least to most permissive; a worker gets the first one its provider supports. */
@@ -247,6 +247,8 @@ export default async function plugin(bb: BbPluginApi) {
 	const restoring = new Map<string, Promise<Held | null>>();
 	/** Bumped when a thread moves on, so work begun before that discards its result. */
 	const epochs = new Map<string, number>();
+	/** When the last turn of a thread began; unknown for one that began before a reload. */
+	const turnStarts = new Map<string, number>();
 	const epoch = (threadId: string) => epochs.get(threadId) ?? 0;
 	const outcomes: Outcome[] = [];
 	let disposed = false;
@@ -429,24 +431,28 @@ export default async function plugin(bb: BbPluginApi) {
 			record(thread.id, "skipped: queued messages");
 			return;
 		}
-		// A parent with children at work usually runs again when they report back.
+		// A turn that started a child usually waits for its report. A child of an
+		// earlier turn says nothing about this one: a coordinator always has some.
 		const start = epoch(thread.id);
-		const counts = await Promise.all(
-			CHILD_WORKING_STATUSES.map((status) =>
-				bb.sdk.threads.count({ parentThreadId: thread.id, status }).catch(() => ({ total: 0 })),
-			),
-		);
+		const turnStart = turnStarts.get(thread.id) ?? 0;
+		const children = await bb.sdk.threads.list({ parentThreadId: thread.id }).catch(() => []);
 		if (epoch(thread.id) !== start) return;
-		if (counts.some((count) => count.total > 0)) {
+		if (children.some((child) => CHILD_WORKING_STATUSES.includes(child.status) && child.createdAt >= turnStart)) {
 			record(thread.id, "skipped: child threads running");
 			return;
 		}
 		void generate(thread.id, { automatic: true }).then((result) => record(thread.id, outcomeOf(result)));
 	});
-	bb.events.on("thread.active", ({ thread }) => clear(thread.id));
+	bb.events.on("thread.active", ({ thread }) => {
+		turnStarts.set(thread.id, Date.now());
+		clear(thread.id);
+	});
 	bb.events.on("thread.failed", ({ thread }) => clear(thread.id));
 	bb.events.on("thread.archived", ({ thread }) => clear(thread.id));
-	bb.events.on("thread.deleted", ({ thread }) => clear(thread.id));
+	bb.events.on("thread.deleted", ({ thread }) => {
+		turnStarts.delete(thread.id);
+		clear(thread.id);
+	});
 
 	bb.rpc.register(rpcContract, {
 		model_get: () => ({ selection: selection ?? DEFAULT_SELECTION, configured: selection !== null }),

@@ -49,10 +49,12 @@ plugin reads its timeline and sends one request with:
 
 Tool calls, commands and their output are never sent. Hidden threads, child
 threads (their parent agent writes the next message), threads with queued
-messages, threads whose last turn failed, and parents with child threads that
-are queued, starting or running (a parent usually runs again when its children
-report back, and gets a suggestion then) get no suggestion; `bb next-prompt
-suggest` still works on any idle thread.
+messages, threads whose last turn failed, and parents whose last turn started a
+child thread that is still queued, starting or running (the parent usually runs
+again when the child reports back, and gets a suggestion then) get no
+suggestion. A child of an earlier turn does not count, so a coordinator with
+long-running workers gets suggestions. `bb next-prompt suggest` still works on
+any idle thread.
 
 What to suggest is the prompt's decision. The model answers with JSON,
 `{"suggestions": [...]}`, best first, and an empty list when the user can just

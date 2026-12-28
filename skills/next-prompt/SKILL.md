@@ -35,9 +35,10 @@ outcome for the thread:
 - `unchanged: dismissed earlier` / `unchanged: silent earlier`: the stored
   result for the same conversation answered; the user dismissed it, or the
   model was silent. `suggest` asks again regardless.
-- `skipped: child threads running`: the thread has children queued, starting
-  or running; it gets a suggestion after they report back and it finishes
-  again.
+- `skipped: child threads running`: the last turn started a child that is still
+  queued, starting or running; the thread gets a suggestion after the child
+  reports back and it finishes again. After a plugin reload, until the thread
+  runs again, a child of any turn counts.
 - `timed out`: raise `timeoutSeconds`, or check the route with `bb next-prompt model`.
 - `failed: …`: the error from the CLI, API or worker thread, such as a CLI
   that is not logged in on the bb server, a missing `apiBaseUrl`, or a worker
