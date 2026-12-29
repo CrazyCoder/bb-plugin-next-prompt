@@ -47,7 +47,11 @@ plugin reads its timeline and sends one request with:
 
 - the first user request, cut to 2,500 characters;
 - the newest user and assistant messages, up to the transcript budget (10,000
-  characters by default).
+  characters by default). A message from bb or another agent is marked as
+  automated: a question asked before it still waits for you.
+
+The model first names what the last answer leaves for you, then suggests replies
+to that. An offer you wrote past counts as closed.
 
 Tool calls, commands and their output are never sent. Hidden threads, child
 threads (their parent agent writes the next message), threads with queued

@@ -22,14 +22,17 @@ function flattenRows(rows: readonly unknown[], out: Row[] = []): Row[] {
 
 /**
  * The user and assistant text of one thread. Tool calls, commands and their
- * output are other row kinds, so they never reach the model.
+ * output are other row kinds, so they never reach the model. A message bb or
+ * another agent sent takes the user's place, and is marked as automated.
  */
 export function conversationMessages(rows: readonly unknown[], threadId: string): Message[] {
 	const messages: Message[] = [];
 	for (const row of flattenRows(rows)) {
 		if (row.kind !== "conversation" || row.threadId !== threadId) continue;
 		if (row.role !== "user" && row.role !== "assistant") continue;
-		messages.push({ role: row.role, text: typeof row.text === "string" ? row.text : "" });
+		const message: Message = { role: row.role, text: typeof row.text === "string" ? row.text : "" };
+		if (row.role === "user" && (row.initiator === "system" || row.initiator === "agent")) message.isAutomated = true;
+		messages.push(message);
 	}
 	return messages;
 }
