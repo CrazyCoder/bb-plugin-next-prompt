@@ -1,0 +1,39 @@
+name: Release
+
+# Pushing a version tag (vX.Y.Z) publishes a GitHub release. The notes list the
+# feat, fix and perf commits since the previous tag.
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  release:
+    # Gitea reads this directory too.
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check the tag matches package.json
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+      - name: List the changes since the previous tag
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^")
+          {
+            git log --reverse --no-merges --format='- %s' "$previous..$GITHUB_REF_NAME" |
+              grep -E '^- (feat|fix|perf)(\([^)]*\))?!?: ' || true
+            printf '\n**Full changelog**: %s\n' \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME"
+          } > "$RUNNER_TEMP/notes.md"
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

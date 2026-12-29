@@ -212,6 +212,11 @@ node ../next-prompt-core/scripts/eval.ts --complete ./backend.ts --model claude-
 
 Each request bills like a real suggestion.
 
+To release, set the version in `package.json` and `package-lock.json`, commit,
+and push a matching `vX.Y.Z` tag to GitHub. The `Release` workflow publishes the
+GitHub release and lists the `feat`, `fix` and `perf` commits since the previous
+tag.
+
 ## License
 
 MIT
