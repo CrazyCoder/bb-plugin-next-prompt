@@ -15,6 +15,9 @@
     "server": "./server.ts",
     "app": "./app.tsx"
   },
+  "bbMarketplace": {
+    "category": "thread-content"
+  },
   "dependencies": {
     "zod": "^4.6.5"
   },
