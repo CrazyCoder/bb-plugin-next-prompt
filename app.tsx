@@ -26,6 +26,8 @@ import type { Suggestion, rpcContract } from "./server.ts";
  * Sending empties the draft too, just before the thread reports it is running.
  */
 const REARM_DELAY_MS = 300;
+/** How long a clicked card waits for bb to allow the submit. */
+const SEND_WAIT_MS = 1000;
 const EXPANDED_KEY = "next-prompt:cards-expanded";
 /** The cards row's padding and dismiss button. */
 const ROW_CHROME_PX = 56;
@@ -259,6 +261,8 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 	const clickSends = settings?.cardClick === "send";
 	const armed = useArmed(composer.isEmpty);
 	const rootRef = useRef<HTMLElement>(null);
+	/** A clicked card's text, in the draft and waiting for bb to allow the submit. */
+	const [pendingSend, setPendingSend] = useState<string | null>(null);
 	const best = suggestion?.texts[0] ?? null;
 	const available = suggestion !== null && !composer.isRunning;
 	/** The empty composer offers the best suggestion: grey text, Tab, → and swipe act on it. */
@@ -299,13 +303,34 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 
 	const pick = useCallback(
 		(text: string) => {
-			if (composer.isEmpty) composer.insert(text, { at: "end" });
-			else composer.replace({ text, mentions: [] });
-			if (clickSends) void composer.submit({ experimental_data: null }).catch(() => composer.focus());
+			composer.replace({ text, mentions: [] });
+			if (clickSends) setPendingSend(text);
 			else composer.focus();
 		},
 		[composer, clickSends],
 	);
+
+	// bb decides whether submitting is blocked when it renders, so until it has
+	// rendered the picked text it rejects a submit as an empty draft.
+	const { isSubmittingBlocked } = composer;
+	useEffect(() => {
+		if (pendingSend === null || draftText !== pendingSend || isSubmittingBlocked) return;
+		setPendingSend(null);
+		composer.submit({ experimental_data: null }).catch((error: unknown) => {
+			console.warn("[next-prompt] could not send the suggestion", error);
+			composer.focus();
+		});
+	}, [pendingSend, draftText, isSubmittingBlocked, composer]);
+
+	// Blocked for another reason: leave the text in the draft rather than send it later, unexpectedly.
+	useEffect(() => {
+		if (pendingSend === null) return;
+		const timer = setTimeout(() => {
+			setPendingSend(null);
+			composer.focus();
+		}, SEND_WAIT_MS);
+		return () => clearTimeout(timer);
+	}, [pendingSend, composer]);
 
 	useEffect(() => {
 		if (!offered) return;

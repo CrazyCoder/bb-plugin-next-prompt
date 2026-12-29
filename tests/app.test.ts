@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true, url: "http://localhost" });
+for (const name of ["window", "document", "navigator", "localStorage", "HTMLElement", "MutationObserver", "Node"] as const) {
+	Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
+}
+// jsdom has no layout, so nothing to observe.
+globalThis.ResizeObserver = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+
+const app = await loadPluginApp(() => import("../app.tsx"));
+const scope = { kind: "thread", threadId: "a" } as const;
+const EMPTY_REASON = "Type a message first.";
+
+/**
+ * The cards in an empty composer. The SDK harness derives the blocked state from
+ * the live draft, but bb updates it only when it renders, so the test sets it.
+ */
+async function renderCards(cardClick: "insert" | "send") {
+	let blockedReason: string | null = EMPTY_REASON;
+	const slot = renderSlot(
+		app.composerCustomizations[0]!.banners![0]!,
+		{},
+		{
+			composer: {
+				scope,
+				get submittingBlockedReason() {
+					return blockedReason;
+				},
+			},
+			settings: { display: "cards", cardClick, prefillBest: false },
+			rpc: {
+				suggestion_get: () => ({
+					suggestion: { threadId: "a", texts: ["Run the tests"], createdAt: "2026-01-01T00:00:00.000Z" },
+				}),
+			},
+		},
+	);
+	const card = await waitFor(() => {
+		const button = slot.container.querySelector<HTMLElement>("button[title]");
+		assert.ok(button);
+		return button;
+	});
+	return {
+		composer: slot.inspection.composer,
+		click: () => act(async () => void fireEvent.click(card)),
+		async setBlocked(reason: string | null) {
+			blockedReason = reason;
+			// Setting the scope, even to the same one, is what re-renders the composer.
+			await slot.behavior.setComposerScope(scope);
+		},
+		unmount: () => slot.lifecycle.unmount(),
+	};
+}
+
+test("a clicked card is sent once bb has rendered its text", async () => {
+	const { composer, click, setBlocked, unmount } = await renderCards("send");
+	try {
+		await click();
+		assert.equal(composer.text, "Run the tests");
+		assert.equal(composer.submits.length, 0);
+		await setBlocked(null);
+		assert.equal(composer.submits.length, 1);
+		assert.equal(composer.text, "");
+	} finally {
+		unmount();
+	}
+});
+
+test("a clicked card that stays blocked is left in the draft and not sent later", async () => {
+	const { composer, click, setBlocked, unmount } = await renderCards("send");
+	mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		await click();
+		await setBlocked("Finish voice input first.");
+		await act(async () => mock.timers.tick(1000));
+		assert.equal(composer.focusCount, 1);
+		await setBlocked(null);
+		assert.equal(composer.submits.length, 0);
+		assert.equal(composer.text, "Run the tests");
+	} finally {
+		mock.timers.reset();
+		unmount();
+	}
+});
+
+test("with cardClick set to insert, a clicked card is not sent", async () => {
+	const { composer, click, setBlocked, unmount } = await renderCards("insert");
+	try {
+		await click();
+		await setBlocked(null);
+		assert.equal(composer.text, "Run the tests");
+		assert.equal(composer.focusCount, 1);
+		assert.equal(composer.submits.length, 0);
+	} finally {
+		unmount();
+	}
+});

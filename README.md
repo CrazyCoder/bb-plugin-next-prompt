@@ -190,7 +190,7 @@ After editing the source, run `bb plugin build && bb plugin reload next-prompt`.
 ## Develop
 
 ```sh
-npm test            # node --test tests/*.test.ts
+npm test            # node --import tsx --test tests/*.test.ts
 npm run typecheck
 ```
 
