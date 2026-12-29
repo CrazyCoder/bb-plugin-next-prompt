@@ -2,10 +2,10 @@
 
 A [bb](https://getbb.app) plugin that predicts the instructions you are likely
 to type next, after each finished turn in a thread, and shows up to three of
-them, best first, as numbered cards above the composer:
+them, best first, as cards above the composer:
 
 ```text
-[1. run the focused tests  Tab ↹]  [2. show me the diff first]        ×
+[run the focused tests  Tab ↹]  [show me the diff first]        ×
 ```
 
 With the `display` setting set to `ghost`, the best one appears as grey text
@@ -114,7 +114,7 @@ picker above it, not here.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Suggest automatically after each turn. `bb next-prompt suggest` works either way. |
-| `display` | `cards` | `cards`: numbered cards above the composer. `ghost`: the best suggestion as grey text inside the empty composer, dismissed with Esc. `both`: cards and grey text. Applies at once. |
+| `display` | `cards` | `cards`: cards above the composer. `ghost`: the best suggestion as grey text inside the empty composer, dismissed with Esc. `both`: cards and grey text. Applies at once. |
 | `cardClick` | `insert` | `insert` puts a clicked card's text in the draft. `send` sends it at once. |
 | `prefillBest` | `false` | With `display` set to `both`, puts the best suggestion in the empty composer as real text. Nothing is sent. |
 | `apiFormat` | `off` | `anthropic` or `openai` sends every request to the HTTP API below instead of the picked model. |

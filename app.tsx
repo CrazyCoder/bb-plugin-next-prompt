@@ -1,4 +1,4 @@
-// Next Prompt frontend: shows the suggestions server.ts generated, as numbered
+// Next Prompt frontend: shows the suggestions server.ts generated, as
 // cards above a thread's composer, as grey text inside the empty editor, or
 // both (the `display` setting). Pressing Tab or Right Arrow in the empty
 // composer, or swiping right in it, puts the best one in the draft without
@@ -164,10 +164,9 @@ function useExpanded(): [boolean, () => void] {
 	return [expanded, toggle];
 }
 
-function CardLabel({ index, text, hint }: { index: number; text: string; hint: boolean }) {
+function CardLabel({ text, hint }: { text: string; hint: boolean }) {
 	return (
 		<>
-			<span className="shrink-0 opacity-70">{index + 1}.</span>
 			<span className="min-w-0 break-words">{text}</span>
 			{hint ? <span className="shrink-0 opacity-60">Tab ↹</span> : null}
 		</>
@@ -215,7 +214,7 @@ function SuggestionCards({
 				<div ref={measureRef} className="flex w-max whitespace-nowrap">
 					{texts.map((text, index) => (
 						<span key={text} className="inline-flex items-baseline gap-1 border px-2 py-0.5">
-							<CardLabel index={index} text={text} hint={hint && index === 0} />
+							<CardLabel text={text} hint={hint && index === 0} />
 						</span>
 					))}
 				</div>
@@ -233,7 +232,7 @@ function SuggestionCards({
 						onClick={() => onPick(text)}
 						title={title}
 					>
-						<CardLabel index={index} text={text} hint={hint && index === 0} />
+						<CardLabel text={text} hint={hint && index === 0} />
 					</button>
 				))}
 			</div>

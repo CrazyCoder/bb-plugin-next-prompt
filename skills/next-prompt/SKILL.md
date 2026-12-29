@@ -6,7 +6,7 @@ description: Show, generate, or debug the Next Prompt plugin's suggestions for a
 # Next Prompt
 
 The Next Prompt plugin shows up to three predicted next instructions after each
-finished turn, as numbered cards above a thread's composer, the best one as grey
+finished turn, as cards above a thread's composer, the best one as grey
 text inside it, or both (the `display` setting). Suggestions are display-only.
 They are never part of the agent's reply, and an agent must not imitate them by
 adding prompt-shaped lines to its own messages.

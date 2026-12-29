@@ -112,7 +112,7 @@ export default async function plugin(bb: BbPluginApi) {
 		display: {
 			type: "select",
 			label: "Show suggestions as",
-			description: "cards: numbered cards above the composer. ghost: the best one as grey text inside the empty composer. both: cards and grey text.",
+			description: "cards: cards above the composer. ghost: the best one as grey text inside the empty composer. both: cards and grey text.",
 			options: ["cards", "ghost", "both"],
 			default: "cards",
 		},

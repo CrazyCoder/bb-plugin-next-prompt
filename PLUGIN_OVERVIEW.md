@@ -2,7 +2,7 @@ See the instruction you were about to type before you type it.
 
 ## What you get
 
-- Up to three suggestions after each finished turn: numbered cards above the
+- Up to three suggestions after each finished turn: cards above the
   composer, the best one as grey text inside the empty composer, or both.
 - Click a card to put it in the draft, or set clicks to send at once. Press Tab
   or → in the empty composer, or swipe right on a touch screen, to take the best
