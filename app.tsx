@@ -1,9 +1,9 @@
 // Next Prompt frontend: shows the suggestions server.ts generated, as
 // cards above a thread's composer, as grey text inside the empty editor, or
 // both (the `display` setting). Pressing Tab or Right Arrow in the empty
-// composer, or swiping right in it, puts the best one in the draft without
-// sending it; a card does the same, or sends with `cardClick` set to send.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+// composer, or on a touch screen Space or a right swipe in it, puts the best one
+// in the draft without sending it; a card does the same, or sends with `cardClick` set to send.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import {
 	definePluginApp,
 	experimental_Icon as Icon,
@@ -101,6 +101,19 @@ function findEditor(banner: HTMLElement): HTMLElement | null {
 	return null;
 }
 
+const TOUCH_QUERY = "(pointer: coarse)";
+
+function subscribeToTouch(onChange: () => void): () => void {
+	const query = window.matchMedia(TOUCH_QUERY);
+	query.addEventListener("change", onChange);
+	return () => query.removeEventListener("change", onChange);
+}
+
+/** Whether the main pointer is a finger: an on-screen keyboard has no Tab, so Space accepts. */
+function useTouchScreen(): boolean {
+	return useSyncExternalStore(subscribeToTouch, () => window.matchMedia(TOUCH_QUERY).matches);
+}
+
 /** Accept on a right swipe that starts in the editor. */
 function useSwipeToAccept(rootRef: RefObject<HTMLElement | null>, active: boolean, accept: () => void) {
 	// Read through a ref, so a re-render mid-gesture does not reattach the listeners and reset the tracker.
@@ -164,11 +177,11 @@ function useExpanded(): [boolean, () => void] {
 	return [expanded, toggle];
 }
 
-function CardLabel({ text, hint }: { text: string; hint: boolean }) {
+function CardLabel({ text, hint }: { text: string; hint: string | null }) {
 	return (
 		<>
 			<span className="min-w-0 break-words">{text}</span>
-			{hint ? <span className="shrink-0 opacity-60">Tab ↹</span> : null}
+			{hint === null ? null : <span className="shrink-0 opacity-60">{hint}</span>}
 		</>
 	);
 }
@@ -183,7 +196,8 @@ function SuggestionCards({
 }: {
 	rootRef: RefObject<HTMLElement | null>;
 	texts: readonly string[];
-	hint: boolean;
+	/** Shown on the first card: the key that accepts it. */
+	hint: string | null;
 	title: string;
 	onPick: (text: string) => void;
 	onDismiss: () => void;
@@ -214,7 +228,7 @@ function SuggestionCards({
 				<div ref={measureRef} className="flex w-max whitespace-nowrap">
 					{texts.map((text, index) => (
 						<span key={text} className="inline-flex items-baseline gap-1 border px-2 py-0.5">
-							<CardLabel text={text} hint={hint && index === 0} />
+							<CardLabel text={text} hint={index === 0 ? hint : null} />
 						</span>
 					))}
 				</div>
@@ -232,7 +246,7 @@ function SuggestionCards({
 						onClick={() => onPick(text)}
 						title={title}
 					>
-						<CardLabel text={text} hint={hint && index === 0} />
+						<CardLabel text={text} hint={index === 0 ? hint : null} />
 					</button>
 				))}
 			</div>
@@ -261,13 +275,14 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 	const ghost = settings?.display === "ghost" || settings?.display === "both";
 	const prefill = settings?.display === "both" && settings?.prefillBest === true;
 	const clickSends = settings?.cardClick === "send";
+	const touch = useTouchScreen();
 	const armed = useArmed(composer.isEmpty);
 	const rootRef = useRef<HTMLElement>(null);
 	/** A clicked card's text, in the draft and waiting for bb to allow the submit. */
 	const [pendingSend, setPendingSend] = useState<string | null>(null);
 	const best = suggestion?.texts[0] ?? null;
 	const available = suggestion !== null && !composer.isRunning;
-	/** The empty composer offers the best suggestion: grey text, Tab, → and swipe act on it. */
+	/** The empty composer offers the best suggestion: grey text, Tab, →, Space and swipe act on it. */
 	const offered = available && armed && composer.isEmpty;
 	const lastPrefill = prefills.get(threadId);
 	/** The draft holds the unedited prefill, so the cards stay to pick another. */
@@ -336,22 +351,36 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 
 	useEffect(() => {
 		if (!offered) return;
+		const inEditor = (target: EventTarget | null) => {
+			const editor = rootRef.current ? findEditor(rootRef.current) : null;
+			return editor !== null && target instanceof Node && editor.contains(target);
+		};
+		const acceptInstead = (event: Event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			accept();
+		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			const accepting = event.key === "Tab" || event.key === "ArrowRight";
 			// Cards have their own × button; grey text has nothing to click, so Escape hides it.
 			if (!accepting && !(ghost && event.key === "Escape")) return;
 			if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
-			const root = rootRef.current;
-			const editor = root ? findEditor(root) : null;
-			if (!editor || !(event.target instanceof Node) || !editor.contains(event.target)) return;
+			if (!inEditor(event.target)) return;
 			if (!accepting) return dismiss();
-			event.preventDefault();
-			event.stopPropagation();
-			accept();
+			acceptInstead(event);
+		};
+		// Not keydown: Android keyboards often report no key there.
+		const onBeforeInput = (event: InputEvent) => {
+			if (event.inputType !== "insertText" || event.data !== " " || event.isComposing || !event.cancelable) return;
+			if (inEditor(event.target)) acceptInstead(event);
 		};
 		document.addEventListener("keydown", onKeyDown, true);
-		return () => document.removeEventListener("keydown", onKeyDown, true);
-	}, [offered, ghost, accept, dismiss]);
+		if (touch) document.addEventListener("beforeinput", onBeforeInput, true);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown, true);
+			document.removeEventListener("beforeinput", onBeforeInput, true);
+		};
+	}, [offered, ghost, touch, accept, dismiss]);
 
 	useSwipeToAccept(rootRef, offered, accept);
 
@@ -370,7 +399,7 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 			<SuggestionCards
 				rootRef={rootRef}
 				texts={suggestion.texts}
-				hint={offered}
+				hint={offered ? (touch ? "␣" : "Tab ↹") : null}
 				title={clickSends ? "Send this prompt" : "Insert into the composer"}
 				onPick={pick}
 				onDismiss={dismiss}
@@ -381,7 +410,7 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 	// Anchor for findEditor, and the suggestion read out to screen readers.
 	return (
 		<span ref={rootRef} className="sr-only" role="status" aria-live="polite">
-			{text === null ? "" : `Suggested next prompt: ${text}. Press Tab to insert it.`}
+			{text === null ? "" : `Suggested next prompt: ${text}. Press ${touch ? "Space" : "Tab"} to insert it.`}
 		</span>
 	);
 }

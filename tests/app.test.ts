@@ -15,6 +15,11 @@ globalThis.ResizeObserver = class {
 	disconnect() {}
 };
 
+// jsdom has no media queries. The plugin asks only whether the main pointer is a finger.
+let touchScreen = false;
+dom.window.matchMedia = () =>
+	({ matches: touchScreen, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
+
 const app = await loadPluginApp(() => import("../app.tsx"));
 const scope = { kind: "thread", threadId: "a" } as const;
 const EMPTY_REASON = "Type a message first.";
@@ -50,6 +55,23 @@ async function renderCards(cardClick: "insert" | "send") {
 	});
 	return {
 		composer: slot.inspection.composer,
+		card,
+		/** Types into an editor beside the banner, as in bb. True when the plugin took the input. */
+		async type(data: string, options: InputEventInit = {}) {
+			const editor = document.createElement("div");
+			editor.setAttribute("contenteditable", "true");
+			slot.container.append(editor);
+			const event = new dom.window.InputEvent("beforeinput", {
+				inputType: "insertText",
+				data,
+				bubbles: true,
+				cancelable: true,
+				...options,
+			});
+			await act(async () => void editor.dispatchEvent(event));
+			editor.remove();
+			return event.defaultPrevented;
+		},
 		click: () => act(async () => void fireEvent.click(card)),
 		async setBlocked(reason: string | null) {
 			blockedReason = reason;
@@ -100,6 +122,37 @@ test("with cardClick set to insert, a clicked card is not sent", async () => {
 		assert.equal(composer.text, "Run the tests");
 		assert.equal(composer.focusCount, 1);
 		assert.equal(composer.submits.length, 0);
+	} finally {
+		unmount();
+	}
+});
+
+test("on a touch screen, Space in the empty composer inserts the best suggestion", async () => {
+	touchScreen = true;
+	const { composer, card, type, unmount } = await renderCards("send");
+	try {
+		assert.match(card.textContent ?? "", /␣$/);
+		assert.equal(await type("a"), false);
+		assert.equal(await type(" ", { isComposing: true }), false);
+		assert.equal(composer.text, "");
+		assert.equal(await type(" "), true);
+		assert.equal(composer.text, "Run the tests");
+		assert.equal(composer.submits.length, 0);
+		// The draft has text, so the next space is an ordinary one.
+		assert.equal(await type(" "), false);
+		assert.equal(composer.text, "Run the tests");
+	} finally {
+		touchScreen = false;
+		unmount();
+	}
+});
+
+test("without a touch screen, Space types a space and the card shows Tab", async () => {
+	const { composer, card, type, unmount } = await renderCards("insert");
+	try {
+		assert.match(card.textContent ?? "", /Tab ↹$/);
+		assert.equal(await type(" "), false);
+		assert.equal(composer.text, "");
 	} finally {
 		unmount();
 	}
