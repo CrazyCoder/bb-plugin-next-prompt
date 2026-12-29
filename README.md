@@ -130,6 +130,7 @@ picker above it, not here.
 | `claudePath`, `codexPath` | `claude`, `codex` | Executables, resolved on the bb server's `PATH`. |
 | `timeoutSeconds` | `60` | Per request, including a worker thread's start. |
 | `maxContextChars` | `10000` | Transcript budget. |
+| `automatedPrefixes` | empty | Comma-separated, such as `[dispatcher], [cron]`. A message that opens with one counts as automated. bb shows what a script sends with `bb thread tell` as your own message. |
 
 ## CLI
 

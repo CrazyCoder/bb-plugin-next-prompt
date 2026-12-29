@@ -15,7 +15,7 @@ import {
 	type ModelSelection,
 } from "./backends.ts";
 import { SUGGESTION_CHANGED } from "./shared.ts";
-import { conversationMessages } from "./suggest.ts";
+import { conversationMessages, parsePrefixes } from "./suggest.ts";
 import {
 	SYSTEM_PROMPT,
 	buildSuggestionPrompt,
@@ -167,6 +167,13 @@ export default async function plugin(bb: BbPluginApi) {
 			default: 10_000,
 			experimental_schema: z.number().int().min(1_000).max(100_000),
 		},
+		automatedPrefixes: {
+			type: "string",
+			label: "Prefixes of automated messages",
+			description:
+				"Comma-separated, such as [dispatcher], [cron]. A message that opens with one was sent by a script, not by you: a question asked before it still waits for you.",
+			default: "",
+		},
 	});
 	let values = await settings.get();
 	settings.onChange((next) => {
@@ -302,7 +309,7 @@ export default async function plugin(bb: BbPluginApi) {
 	): Promise<{ messages: Message[]; prompt: string | undefined }> => {
 		const pages: unknown[][] = [];
 		const build = () => {
-			const messages = conversationMessages(pages.flat(), threadId);
+			const messages = conversationMessages(pages.flat(), threadId, parsePrefixes(values.automatedPrefixes));
 			return { messages, prompt: buildSuggestionPrompt(messages, values.maxContextChars) };
 		};
 		let before: { id: string; seq: number } | undefined;

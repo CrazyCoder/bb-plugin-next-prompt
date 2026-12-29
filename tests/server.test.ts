@@ -99,6 +99,15 @@ async function lastOutcome(current: FakePluginHost): Promise<string | undefined>
 	return status.recent.at(-1)?.result;
 }
 
+test("the automatedPrefixes setting marks a script's message in the request", async () => {
+	rows = [...conversation("Run the tests?"), { kind: "conversation", role: "user", initiator: "user", id: "u2", threadId: T, text: "[dispatcher] queue empty" }, { kind: "conversation", role: "assistant", id: "a2", threadId: T, text: "Nothing to start." }];
+	const current = host();
+	await plugin(current.bb);
+	assert.match((await current.harness.runCli(["context", T])).stdout, /\n\nUser: \[dispatcher\]/);
+	await current.harness.setSettings({ automatedPrefixes: "[dispatcher]" });
+	assert.match((await current.harness.runCli(["context", T])).stdout, /\n\nAutomated: \[dispatcher\]/);
+});
+
 test("keeps up to three suggestions, best first", async () => {
 	const current = host();
 	await plugin(current.bb);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { conversationMessages } from "../suggest.ts";
+import { conversationMessages, parsePrefixes } from "../suggest.ts";
 
 const T = "thr_1";
 const user = (id: string, text: string, threadId = T) => ({ kind: "conversation", role: "user", id, threadId, text });
@@ -44,6 +44,13 @@ test("marks messages of bb and other agents as automated", () => {
 		{ role: "user", text: "a worker finished", isAutomated: true },
 		{ role: "user", text: "a worker finished" },
 	]);
+});
+
+test("marks messages that open with a configured prefix as automated", () => {
+	const rows = [user("u1", "[dispatcher]\n- ready"), user("u2", "  [inbox] news"), user("u3", "what is [dispatcher]?"), assistant("a1", "[dispatcher] sent it")];
+	const automated = (prefixes: string) => conversationMessages(rows, T, parsePrefixes(prefixes)).map((message) => message.isAutomated === true);
+	assert.deepEqual(automated("[dispatcher], [inbox]"), [true, true, false, false]);
+	for (const none of ["", " , ,"]) assert.deepEqual(automated(none), [false, false, false, false]);
 });
 
 test("reads nested rows of the same thread", () => {
