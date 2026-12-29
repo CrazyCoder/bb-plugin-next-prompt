@@ -10,7 +10,7 @@ const conversation = (reply: string) => [
 ];
 
 let rows: unknown[];
-let children: { status: string; createdAt: number }[];
+let children: { status: string; createdAt: number; archivedAt?: number }[];
 let replies: string[];
 let requests: number;
 /** When set, timeline and list calls wait for it, so a test can act mid-request. */
@@ -56,7 +56,8 @@ function host(): FakePluginHost {
 				},
 				list: async (args) => {
 					await gate;
-					return args?.parentThreadId === T ? children.map((child, i) => makeThreadResponse({ id: `thr_child${i}`, parentThreadId: T, ...child } as never)) : [];
+					const listed = children.filter((child) => args?.archived === undefined || args.archived === (child.archivedAt !== undefined));
+					return args?.parentThreadId === T ? listed.map((child, i) => makeThreadResponse({ id: `thr_child${i}`, parentThreadId: T, ...child } as never)) : [];
 				},
 				get: async () => makeThreadResponse({ id: T, status: "idle" }),
 			},
@@ -229,7 +230,11 @@ test("skips a parent whose turn started a child that still runs", async () => {
 		assert.equal(await lastOutcome(current), "skipped: child threads running", status);
 	}
 	assert.equal(requests, 0);
-	children = ["idle", "error"].map((status) => ({ status, createdAt: Date.now() }));
+	children = [
+		...["idle", "error"].map((status) => ({ status, createdAt: Date.now() })),
+		// An archived thread can still run for a moment, but nothing waits for it.
+		{ status: "active", createdAt: Date.now(), archivedAt: Date.now() },
+	];
 	replies.push('{"suggestion": "run the tests"}');
 	await idle(current);
 	assert.equal(await shown(current), "run the tests");

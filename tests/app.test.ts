@@ -80,7 +80,8 @@ test("a clicked card that stays blocked is left in the draft and not sent later"
 	try {
 		await click();
 		await setBlocked("Finish voice input first.");
-		await act(async () => mock.timers.tick(1000));
+		// Just before a cleared draft offers the suggestion to Tab again.
+		await act(async () => mock.timers.tick(299));
 		assert.equal(composer.focusCount, 1);
 		await setBlocked(null);
 		assert.equal(composer.submits.length, 0);

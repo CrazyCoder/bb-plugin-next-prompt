@@ -26,8 +26,11 @@ import type { Suggestion, rpcContract } from "./server.ts";
  * Sending empties the draft too, just before the thread reports it is running.
  */
 const REARM_DELAY_MS = 300;
-/** How long a clicked card waits for bb to allow the submit. */
-const SEND_WAIT_MS = 1000;
+/**
+ * How long a clicked card waits for bb to allow the submit. Shorter than
+ * REARM_DELAY_MS, so a wait is over before Tab can insert the same text again.
+ */
+const SEND_WAIT_MS = 250;
 const EXPANDED_KEY = "next-prompt:cards-expanded";
 /** The cards row's padding and dismiss button. */
 const ROW_CHROME_PX = 56;

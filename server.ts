@@ -435,7 +435,7 @@ export default async function plugin(bb: BbPluginApi) {
 		// earlier turn says nothing about this one: a coordinator always has some.
 		const start = epoch(thread.id);
 		const turnStart = turnStarts.get(thread.id) ?? 0;
-		const children = await bb.sdk.threads.list({ parentThreadId: thread.id }).catch(() => []);
+		const children = await bb.sdk.threads.list({ parentThreadId: thread.id, archived: false }).catch(() => []);
 		if (epoch(thread.id) !== start) return;
 		if (children.some((child) => CHILD_WORKING_STATUSES.includes(child.status) && child.createdAt >= turnStart)) {
 			record(thread.id, "skipped: child threads running");
