@@ -78,6 +78,7 @@ async function renderCards(cardClick: "insert" | "send") {
 			// Setting the scope, even to the same one, is what re-renders the composer.
 			await slot.behavior.setComposerScope(scope);
 		},
+		setText: (text: string) => slot.behavior.setComposerText(text),
 		unmount: () => slot.lifecycle.unmount(),
 	};
 }
@@ -141,6 +142,20 @@ test("on a touch screen, Space in the empty composer inserts the best suggestion
 		// The draft has text, so the next space is an ordinary one.
 		assert.equal(await type(" "), false);
 		assert.equal(composer.text, "Run the tests");
+	} finally {
+		touchScreen = false;
+		unmount();
+	}
+});
+
+test("on a touch screen, Space after typed whitespace is an ordinary space", async () => {
+	touchScreen = true;
+	const { composer, card, type, setText, unmount } = await renderCards("insert");
+	try {
+		await setText("\n");
+		assert.equal(await type(" "), false);
+		assert.equal(composer.text, "\n");
+		assert.equal(card.textContent, "Run the tests");
 	} finally {
 		touchScreen = false;
 		unmount();

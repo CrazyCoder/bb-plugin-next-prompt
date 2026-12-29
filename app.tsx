@@ -284,6 +284,8 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 	const available = suggestion !== null && !composer.isRunning;
 	/** The empty composer offers the best suggestion: grey text, Tab, →, Space and swipe act on it. */
 	const offered = available && armed && composer.isEmpty;
+	/** Stricter than isEmpty, which ignores whitespace: a space after typed whitespace is the user's own. */
+	const spaceAccepts = offered && touch && composer.text === "";
 	const lastPrefill = prefills.get(threadId);
 	/** The draft holds the unedited prefill, so the cards stay to pick another. */
 	const prefilled =
@@ -375,12 +377,12 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 			if (inEditor(event.target)) acceptInstead(event);
 		};
 		document.addEventListener("keydown", onKeyDown, true);
-		if (touch) document.addEventListener("beforeinput", onBeforeInput, true);
+		if (spaceAccepts) document.addEventListener("beforeinput", onBeforeInput, true);
 		return () => {
 			document.removeEventListener("keydown", onKeyDown, true);
 			document.removeEventListener("beforeinput", onBeforeInput, true);
 		};
-	}, [offered, ghost, touch, accept, dismiss]);
+	}, [offered, ghost, spaceAccepts, accept, dismiss]);
 
 	useSwipeToAccept(rootRef, offered, accept);
 
@@ -399,7 +401,7 @@ function Suggestions({ threadId, composer }: { threadId: string; composer: Plugi
 			<SuggestionCards
 				rootRef={rootRef}
 				texts={suggestion.texts}
-				hint={offered ? (touch ? "␣" : "Tab ↹") : null}
+				hint={spaceAccepts ? "␣" : offered && !touch ? "Tab ↹" : null}
 				title={clickSends ? "Send this prompt" : "Insert into the composer"}
 				onPick={pick}
 				onDismiss={dismiss}
