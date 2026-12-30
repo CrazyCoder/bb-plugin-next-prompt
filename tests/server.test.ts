@@ -99,6 +99,47 @@ async function lastOutcome(current: FakePluginHost): Promise<string | undefined>
 	return status.recent.at(-1)?.result;
 }
 
+/** Serves `pages`, newest first, as bb's timeline does, and counts the reads. */
+function pagedHost(pages: unknown[][]) {
+	let reads = 0;
+	const current = createFakePluginHost({
+		pluginId: "next-prompt",
+		settings: { maxContextChars: 1_000 },
+		sdk: {
+			threads: {
+				timeline: async (args: { beforeAnchorSeq?: string }) => {
+					reads += 1;
+					const page = Number(args.beforeAnchorSeq ?? 0);
+					const hasOlderRows = page + 1 < pages.length;
+					return { rows: pages[page], timelinePage: { hasOlderRows, olderCursor: hasOlderRows ? { anchorId: "page", anchorSeq: page + 1 } : null } };
+				},
+			},
+		} as never,
+	});
+	return { current, reads: () => reads };
+}
+const row = (role: "user" | "assistant", id: string, text: string) => ({ kind: "conversation", role, id, threadId: T, text });
+
+test("the oldest message of a page is not passed off as the original request", async () => {
+	const newest = [row("user", "u2", "merge the motor guide after the fixes"), row("assistant", "a2", "Merged."), row("user", "u3", "check the timers"), row("assistant", "a3", "x".repeat(990))];
+	const { current, reads } = pagedHost([newest, [row("user", "u1", "start the project"), row("assistant", "a1", "Started.")]]);
+	await plugin(current.bb);
+	const { stdout } = await current.harness.runCli(["context", T]);
+	assert.doesNotMatch(stdout, /Original|motor guide/);
+	assert.equal(reads(), 1);
+});
+
+test("older pages are read while they fit, and a thread read to its start keeps its original request", async () => {
+	const { current, reads } = pagedHost([
+		[row("user", "u3", ""), row("assistant", "a3", "Third.")],
+		[row("user", "u2", "second"), row("assistant", "a2", "Second.")],
+		[row("user", "u1", "start the project"), row("assistant", "a1", "Started.")],
+	]);
+	await plugin(current.bb);
+	assert.match((await current.harness.runCli(["context", T])).stdout, /^Original user request:\nstart the project\n\nRecent conversation:\nAssistant: Started\.\n\nUser: second/);
+	assert.equal(reads(), 3);
+});
+
 test("the automatedPrefixes setting marks a script's message in the request", async () => {
 	rows = [...conversation("Run the tests?"), { kind: "conversation", role: "user", initiator: "user", id: "u2", threadId: T, text: "[dispatcher] queue empty" }, { kind: "conversation", role: "assistant", id: "a2", threadId: T, text: "Nothing to start." }];
 	const current = host();

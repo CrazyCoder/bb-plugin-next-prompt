@@ -13,11 +13,11 @@ See the instruction you were about to type before you type it.
 
 ## How it works
 
-When a visible top-level thread goes idle, the plugin sends the first request
-and the newest user and assistant messages (no tool output) to a model, Sonnet
-by default. It keeps the short suggestions the model returns as JSON until the
-thread moves on, across reloads and restarts. Nothing is written to the thread
-or the agent's context.
+When a visible top-level thread goes idle, the plugin sends the newest user and
+assistant messages (no tool output), and in a shorter thread its first request,
+to a model, Sonnet by default. It keeps the short suggestions the model returns
+as JSON until the thread moves on, across reloads and restarts. Nothing is
+written to the thread or the agent's context.
 
 ## Requirements
 

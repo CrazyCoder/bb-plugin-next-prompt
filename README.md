@@ -45,7 +45,8 @@ plugin holds the generated copy in `vendor/`.
 When a visible thread goes idle after an answer of 20 characters or more, the
 plugin reads its timeline and sends one request with:
 
-- the first user request, cut to 2,500 characters;
+- the first request, cut to 2,500 characters, unless the thread is too long to
+  be read back to its start;
 - the newest user and assistant messages, up to the transcript budget (10,000
   characters by default). A message from bb or another agent is marked as
   automated: a question asked before it still waits for you.

@@ -308,10 +308,8 @@ export default async function plugin(bb: BbPluginApi) {
 		signal?: AbortSignal,
 	): Promise<{ messages: Message[]; prompt: string | undefined }> => {
 		const pages: unknown[][] = [];
-		const build = () => {
-			const messages = conversationMessages(pages.flat(), threadId, parsePrefixes(values.automatedPrefixes));
-			return { messages, prompt: buildSuggestionPrompt(messages, values.maxContextChars) };
-		};
+		let messages: Message[] = [];
+		const build = (from: readonly Message[], isPartial: boolean) => buildSuggestionPrompt(from, values.maxContextChars, { isPartial });
 		let before: { id: string; seq: number } | undefined;
 		for (let page = 0; page < MAX_TIMELINE_PAGES; page += 1) {
 			const response = await bb.sdk.threads.timeline({
@@ -321,13 +319,16 @@ export default async function plugin(bb: BbPluginApi) {
 				signal,
 			});
 			pages.unshift(response.rows);
-			const { prompt } = build();
-			if (prompt && prompt.length >= values.maxContextChars) break;
+			messages = conversationMessages(pages.flat(), threadId, parsePrefixes(values.automatedPrefixes));
 			const cursor = response.timelinePage.olderCursor;
-			if (!response.timelinePage.hasOlderRows || cursor === null) break;
+			if (!response.timelinePage.hasOlderRows || cursor === null) return { messages, prompt: build(messages, false) };
+			// When the oldest message is already left out of the prompt, older pages cannot change it.
+			const prompt = build(messages, true);
+			const oldest = messages.findIndex((message) => message.text.trim());
+			if (prompt && build(messages.slice(oldest + 1), true) === prompt) break;
 			before = { id: cursor.anchorId, seq: cursor.anchorSeq };
 		}
-		return build();
+		return { messages, prompt: build(messages, true) };
 	};
 
 	/**
@@ -540,7 +541,7 @@ export default async function plugin(bb: BbPluginApi) {
 					const { prompt } = await readConversation(threadId, context.signal);
 					return prompt
 						? { exitCode: 0, stdout: prompt }
-						: { exitCode: 1, stderr: "The thread has no completed exchange yet." };
+						: { exitCode: 1, stderr: "The last message has no answer yet. Try again when the thread is idle." };
 				}
 				case "model": {
 					const spec = args[0];
