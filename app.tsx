@@ -10,6 +10,7 @@ import {
 	experimental_ProviderModelPicker as ProviderModelPicker,
 	useComposer,
 	useRealtime,
+	useRealtimeConnectionState,
 	useRpc,
 	useSettings,
 	type ExperimentalProviderModelPickerValue,
@@ -46,7 +47,7 @@ const EMPTY_DRAFT = { text: "", mentions: [] };
  */
 const prefills = new Map<string, { suggestionAt: string; owned: string | null }>();
 
-function useSuggestion(threadId: string) {
+function useSuggestion(threadId: string, isRunning: boolean) {
 	const rpc = useRpc<typeof rpcContract>();
 	// Keyed by thread so a composer that switches threads never shows the
 	// previous thread's suggestion, even when its response arrives late.
@@ -58,7 +59,14 @@ function useSuggestion(threadId: string) {
 			() => {},
 		);
 	}, [rpc, threadId]);
-	useEffect(refetch, [refetch]);
+	// bb drops realtime signals while the connection is down, and the server sends
+	// none when a turn ends with nothing to suggest. So a turn's start drops what an
+	// earlier turn suggested, and its end and a reconnection read again.
+	const connection = useRealtimeConnectionState();
+	useEffect(() => {
+		if (isRunning) setLoaded({ threadId, suggestion: null });
+		else refetch();
+	}, [refetch, threadId, isRunning, connection]);
 	useRealtime(SUGGESTION_CHANGED, (payload) => {
 		const changed = (payload as { threadId?: unknown } | null)?.threadId;
 		if (changed === threadId) refetch();
@@ -268,8 +276,8 @@ function SuggestionCards({
 	);
 }
 
-function Suggestions({ threadId, composer }: { threadId: string; composer: PluginComposerApi }) {
-	const { suggestion, isLoaded, dismiss } = useSuggestion(threadId);
+export function Suggestions({ threadId, composer }: { threadId: string; composer: PluginComposerApi }) {
+	const { suggestion, isLoaded, dismiss } = useSuggestion(threadId, composer.isRunning);
 	const settings = useSettings().values;
 	const cards = settings?.display !== "ghost";
 	const ghost = settings?.display === "ghost" || settings?.display === "both";

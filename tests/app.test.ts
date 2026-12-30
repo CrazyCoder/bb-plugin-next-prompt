@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { JSDOM } from "jsdom";
+import { createElement } from "react";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true, url: "http://localhost" });
 for (const name of ["window", "document", "navigator", "localStorage", "HTMLElement", "MutationObserver", "Node"] as const) {
@@ -21,6 +23,8 @@ dom.window.matchMedia = () =>
 	({ matches: touchScreen, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
 
 const app = await loadPluginApp(() => import("../app.tsx"));
+const { Suggestions } = await import("../app.tsx");
+const { useComposer } = await import("@get-bb/plugin-sdk/app");
 const scope = { kind: "thread", threadId: "a" } as const;
 const EMPTY_REASON = "Type a message first.";
 
@@ -168,6 +172,80 @@ test("without a touch screen, Space types a space and the card shows Tab", async
 		assert.match(card.textContent ?? "", /Tab ↹$/);
 		assert.equal(await type(" "), false);
 		assert.equal(composer.text, "");
+	} finally {
+		unmount();
+	}
+});
+
+/** Cards for a thread whose server state the test changes without a realtime signal reaching the app. */
+async function renderThread() {
+	const old = { threadId: "a", texts: ["Start session 1"], createdAt: "2026-01-01T00:00:00.000Z" };
+	const server: { suggestion: typeof old | null; isFailing: boolean } = { suggestion: old, isFailing: false };
+	let isRunning = false;
+	// The SDK harness reads isRunning once, so the test overrides it on the composer it passes down.
+	const component = () => {
+		const composer = Object.create(useComposer(), { isRunning: { value: isRunning } }) as PluginComposerApi;
+		return createElement(Suggestions, { threadId: "a", composer });
+	};
+	const slot = renderSlot(
+		{ ...app.composerCustomizations[0]!.banners![0]!, component },
+		{},
+		{
+			composer: { scope },
+			settings: { display: "cards", cardClick: "insert", prefillBest: false },
+			rpc: {
+				suggestion_get: () => {
+					if (server.isFailing) throw new Error("offline");
+					return { suggestion: server.suggestion };
+				},
+			},
+		},
+	);
+	const cards = () => Array.from(slot.container.querySelectorAll("button[title]"), (card) => card.firstChild?.textContent);
+	await waitFor(() => assert.deepEqual(cards(), ["Start session 1"]));
+	return {
+		server,
+		cards,
+		async setRunning(value: boolean) {
+			isRunning = value;
+			await slot.behavior.setComposerScope(scope);
+		},
+		setConnection: slot.behavior.setRealtimeConnectionState,
+		unmount: () => slot.lifecycle.unmount(),
+	};
+}
+
+test("a turn drops the old suggestion when the signal is lost and the read fails", async () => {
+	const { server, cards, setRunning, unmount } = await renderThread();
+	try {
+		server.isFailing = true;
+		await setRunning(true);
+		await setRunning(false);
+		assert.deepEqual(cards(), []);
+	} finally {
+		unmount();
+	}
+});
+
+test("the end of a turn reads the suggestion again", async () => {
+	const { server, cards, setRunning, unmount } = await renderThread();
+	try {
+		await setRunning(true);
+		server.suggestion = { threadId: "a", texts: ["Show the counters"], createdAt: "2026-01-01T00:01:00.000Z" };
+		await setRunning(false);
+		await waitFor(() => assert.deepEqual(cards(), ["Show the counters"]));
+	} finally {
+		unmount();
+	}
+});
+
+test("a reconnection reads the suggestion again", async () => {
+	const { server, cards, setConnection, unmount } = await renderThread();
+	try {
+		await setConnection("reconnecting");
+		server.suggestion = null;
+		await setConnection("connected");
+		await waitFor(() => assert.deepEqual(cards(), []));
 	} finally {
 		unmount();
 	}
