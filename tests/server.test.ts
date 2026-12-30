@@ -99,7 +99,7 @@ async function lastOutcome(current: FakePluginHost): Promise<string | undefined>
 	return status.recent.at(-1)?.result;
 }
 
-/** Serves `pages`, newest first, as bb's timeline does, and counts the reads. */
+/** Serves `pages`, newest first, and counts the reads. Like bb 0.52, it leaves out `hasOlderRows`, which the SDK types promise. */
 function pagedHost(pages: unknown[][]) {
 	let reads = 0;
 	const current = createFakePluginHost({
@@ -111,7 +111,7 @@ function pagedHost(pages: unknown[][]) {
 					reads += 1;
 					const page = Number(args.beforeAnchorSeq ?? 0);
 					const hasOlderRows = page + 1 < pages.length;
-					return { rows: pages[page], timelinePage: { hasOlderRows, olderCursor: hasOlderRows ? { anchorId: "page", anchorSeq: page + 1 } : null } };
+					return { rows: pages[page], timelinePage: { olderCursor: hasOlderRows ? { anchorId: "page", anchorSeq: page + 1 } : null } };
 				},
 			},
 		} as never,

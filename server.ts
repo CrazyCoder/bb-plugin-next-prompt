@@ -321,7 +321,8 @@ export default async function plugin(bb: BbPluginApi) {
 			pages.unshift(response.rows);
 			messages = conversationMessages(pages.flat(), threadId, parsePrefixes(values.automatedPrefixes));
 			const cursor = response.timelinePage.olderCursor;
-			if (!response.timelinePage.hasOlderRows || cursor === null) return { messages, prompt: build(messages, false) };
+			// Not hasOlderRows: the SDK types have it, but bb 0.52 does not send it.
+			if (cursor === null) return { messages, prompt: build(messages, false) };
 			// When the oldest message is already left out of the prompt, older pages cannot change it.
 			const prompt = build(messages, true);
 			const oldest = messages.findIndex((message) => message.text.trim());
