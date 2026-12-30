@@ -5,6 +5,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { JSDOM } from "jsdom";
 import { createElement } from "react";
+import { SUGGESTION_CHANGED } from "../shared.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true, url: "http://localhost" });
 for (const name of ["window", "document", "navigator", "localStorage", "HTMLElement", "MutationObserver", "Node"] as const) {
@@ -180,7 +181,7 @@ test("without a touch screen, Space types a space and the card shows Tab", async
 /** Cards for a thread whose server state the test changes without a realtime signal reaching the app. */
 async function renderThread() {
 	const old = { threadId: "a", texts: ["Start session 1"], createdAt: "2026-01-01T00:00:00.000Z" };
-	const server: { suggestion: typeof old | null; isFailing: boolean } = { suggestion: old, isFailing: false };
+	const server: { suggestion: typeof old | null; isFailing: boolean; gate: Promise<void> | null } = { suggestion: old, isFailing: false, gate: null };
 	let isRunning = false;
 	// The SDK harness reads isRunning once, so the test overrides it on the composer it passes down.
 	const component = () => {
@@ -194,10 +195,13 @@ async function renderThread() {
 			composer: { scope },
 			settings: { display: "cards", cardClick: "insert", prefillBest: false },
 			rpc: {
-				suggestion_get: () => {
+				suggestion_get: async () => {
 					if (server.isFailing) throw new Error("offline");
-					return { suggestion: server.suggestion };
+					const { suggestion } = server;
+					await server.gate;
+					return { suggestion };
 				},
+				suggestion_dismiss: () => ({ dismissed: true }),
 			},
 		},
 	);
@@ -210,6 +214,16 @@ async function renderThread() {
 			isRunning = value;
 			await slot.behavior.setComposerScope(scope);
 		},
+		/** Holds the answers of the reads made until the next call; the returned function lets them through. */
+		holdReads() {
+			let release = () => {};
+			server.gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			return () => act(async () => release());
+		},
+		signal: () => slot.behavior.emitRealtime(SUGGESTION_CHANGED, { threadId: "a" }),
+		dismiss: () => act(async () => void fireEvent.click(slot.container.querySelector('[aria-label="Dismiss suggestions"]')!)),
 		setConnection: slot.behavior.setRealtimeConnectionState,
 		unmount: () => slot.lifecycle.unmount(),
 	};
@@ -246,6 +260,38 @@ test("a reconnection reads the suggestion again", async () => {
 		server.suggestion = null;
 		await setConnection("connected");
 		await waitFor(() => assert.deepEqual(cards(), []));
+	} finally {
+		unmount();
+	}
+});
+
+test("a late answer does not replace a newer one", async () => {
+	const { server, cards, setRunning, holdReads, signal, unmount } = await renderThread();
+	try {
+		await setRunning(true);
+		server.suggestion = null;
+		const release = holdReads();
+		await setRunning(false);
+		server.gate = null;
+		server.suggestion = { threadId: "a", texts: ["Show the counters"], createdAt: "2026-01-01T00:01:00.000Z" };
+		await signal();
+		await waitFor(() => assert.deepEqual(cards(), ["Show the counters"]));
+		await release();
+		assert.deepEqual(cards(), ["Show the counters"]);
+	} finally {
+		unmount();
+	}
+});
+
+test("a late answer does not bring back dismissed cards", async () => {
+	const { cards, setConnection, holdReads, dismiss, unmount } = await renderThread();
+	try {
+		const release = holdReads();
+		await setConnection("reconnecting");
+		await dismiss();
+		assert.deepEqual(cards(), []);
+		await release();
+		assert.deepEqual(cards(), []);
 	} finally {
 		unmount();
 	}

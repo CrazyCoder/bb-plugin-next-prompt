@@ -52,29 +52,39 @@ function useSuggestion(threadId: string, isRunning: boolean) {
 	// Keyed by thread so a composer that switches threads never shows the
 	// previous thread's suggestion, even when its response arrives late.
 	const [loaded, setLoaded] = useState<{ threadId: string; suggestion: Suggestion | null } | null>(null);
+	/** The latest read. Reads overlap, and an answer that a later read or clear() overtook is dropped. */
+	const latestRead = useRef(0);
 	const refetch = useCallback(() => {
+		latestRead.current += 1;
+		const read = latestRead.current;
 		// A failed read says nothing about the suggestion, so what is loaded stays.
 		rpc.call("suggestion_get", { threadId }).then(
-			(result) => setLoaded({ threadId, suggestion: result.suggestion }),
+			(result) => {
+				if (read === latestRead.current) setLoaded({ threadId, suggestion: result.suggestion });
+			},
 			() => {},
 		);
 	}, [rpc, threadId]);
+	const clear = useCallback(() => {
+		latestRead.current += 1;
+		setLoaded({ threadId, suggestion: null });
+	}, [threadId]);
 	// bb drops realtime signals while the connection is down, and the server sends
 	// none when a turn ends with nothing to suggest. So a turn's start drops what an
 	// earlier turn suggested, and its end and a reconnection read again.
 	const connection = useRealtimeConnectionState();
 	useEffect(() => {
-		if (isRunning) setLoaded({ threadId, suggestion: null });
+		if (isRunning) clear();
 		else refetch();
-	}, [refetch, threadId, isRunning, connection]);
+	}, [refetch, clear, isRunning, connection]);
 	useRealtime(SUGGESTION_CHANGED, (payload) => {
 		const changed = (payload as { threadId?: unknown } | null)?.threadId;
 		if (changed === threadId) refetch();
 	});
 	const dismiss = useCallback(() => {
-		setLoaded({ threadId, suggestion: null });
+		clear();
 		void rpc.call("suggestion_dismiss", { threadId }).catch(() => {});
-	}, [rpc, threadId]);
+	}, [rpc, threadId, clear]);
 	const isLoaded = loaded?.threadId === threadId;
 	return { suggestion: isLoaded ? loaded.suggestion : null, isLoaded, dismiss };
 }
