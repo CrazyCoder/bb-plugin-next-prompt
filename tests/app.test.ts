@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
+import type { PluginComposerApi, PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { JSDOM } from "jsdom";
@@ -33,22 +33,25 @@ const EMPTY_REASON = "Type a message first.";
  * The cards in an empty composer. The SDK harness derives the blocked state from
  * the live draft, but bb updates it only when it renders, so the test sets it.
  */
-async function renderCards(cardClick: "insert" | "send") {
+async function renderCards(cardClick: "insert" | "send", prefillThread?: string) {
 	let blockedReason: string | null = EMPTY_REASON;
+	const cardScope = prefillThread ? { ...scope, threadId: prefillThread } : scope;
+	const thread = { id: cardScope.threadId, hasPendingInteraction: false };
 	const slot = renderSlot(
 		app.composerCustomizations[0]!.banners![0]!,
 		{},
 		{
 			composer: {
-				scope,
+				scope: cardScope,
 				get submittingBlockedReason() {
 					return blockedReason;
 				},
 			},
-			settings: { display: "cards", cardClick, prefillBest: false },
+			sidebarThreads: { threads: [thread as PluginSidebarThread] },
+			settings: { display: prefillThread ? "both" : "cards", cardClick, prefillBest: Boolean(prefillThread) },
 			rpc: {
 				suggestion_get: () => ({
-					suggestion: { threadId: "a", texts: ["Run the tests"], createdAt: "2026-01-01T00:00:00.000Z" },
+					suggestion: { threadId: thread.id, texts: ["Run the tests"], createdAt: "2026-01-01T00:00:00.000Z" },
 				}),
 			},
 		},
@@ -78,15 +81,81 @@ async function renderCards(cardClick: "insert" | "send") {
 			return event.defaultPrevented;
 		},
 		click: () => act(async () => void fireEvent.click(card)),
+		async setPending(value: boolean) {
+			thread.hasPendingInteraction = value;
+			await slot.behavior.setComposerScope(cardScope);
+		},
 		async setBlocked(reason: string | null) {
 			blockedReason = reason;
 			// Setting the scope, even to the same one, is what re-renders the composer.
-			await slot.behavior.setComposerScope(scope);
+			await slot.behavior.setComposerScope(cardScope);
 		},
 		setText: (text: string) => slot.behavior.setComposerText(text),
 		unmount: () => slot.lifecycle.unmount(),
 	};
 }
+
+test("opening an idle thread with a question checks stored suggestions without displaying them", async () => {
+	const thread = { id: scope.threadId, hasPendingInteraction: true };
+	let checked = false;
+	const slot = renderSlot(app.composerCustomizations[0]!.banners![0]!, {}, {
+		composer: { scope },
+		sidebarThreads: { threads: [thread as PluginSidebarThread] },
+		rpc: {
+			suggestion_get: () => {
+				checked = true;
+				return { suggestion: { threadId: thread.id, texts: ["Stale suggestion"], createdAt: "2026-01-01T00:00:00.000Z" } };
+			},
+		},
+	});
+	try {
+		await waitFor(() => assert.equal(checked, true));
+		assert.equal(slot.container.querySelector("button[title]"), null);
+	} finally {
+		slot.lifecycle.unmount();
+	}
+});
+
+test("a pending interaction hides cards and releases the touch shortcut", async () => {
+	touchScreen = true;
+	const { card, type, setPending, unmount } = await renderCards("insert");
+	try {
+		await setPending(true);
+		assert.equal(card.isConnected, false);
+		assert.equal(await type(" "), false);
+	} finally {
+		touchScreen = false;
+		unmount();
+	}
+});
+
+test("a pending interaction cancels a queued click without sending the draft later", async () => {
+	const { composer, click, setPending, setBlocked, unmount } = await renderCards("send");
+	try {
+		await click();
+		await setPending(true);
+		await setPending(false);
+		await setBlocked(null);
+		assert.equal(composer.submits.length, 0);
+		assert.equal(composer.text, "Run the tests");
+	} finally {
+		unmount();
+	}
+});
+
+test("a pending interaction clears only the plugin's unedited prefill", async () => {
+	for (const edit of ["", "Run the tests on Linux"]) {
+		const { composer, setPending, setText, unmount } = await renderCards("insert", edit ? "edited" : "untouched");
+		try {
+			assert.equal(composer.text, "Run the tests");
+			if (edit) await setText(edit);
+			await setPending(true);
+			assert.equal(composer.text, edit);
+		} finally {
+			unmount();
+		}
+	}
+});
 
 test("a clicked card is sent once bb has rendered its text", async () => {
 	const { composer, click, setBlocked, unmount } = await renderCards("send");

@@ -8,6 +8,7 @@ import {
 	definePluginApp,
 	experimental_Icon as Icon,
 	experimental_ProviderModelPicker as ProviderModelPicker,
+	experimental_useSidebarThreads as useSidebarThreads,
 	useComposer,
 	useRealtime,
 	useRealtimeConnectionState,
@@ -47,7 +48,7 @@ const EMPTY_DRAFT = { text: "", mentions: [] };
  */
 const prefills = new Map<string, { suggestionAt: string; owned: string | null }>();
 
-function useSuggestion(threadId: string, isRunning: boolean) {
+function useSuggestion(threadId: string, isRunning: boolean, pending: boolean) {
 	const rpc = useRpc<typeof rpcContract>();
 	// Keyed by thread so a composer that switches threads never shows the
 	// previous thread's suggestion, even when its response arrives late.
@@ -60,11 +61,11 @@ function useSuggestion(threadId: string, isRunning: boolean) {
 		// A failed read says nothing about the suggestion, so what is loaded stays.
 		rpc.call("suggestion_get", { threadId }).then(
 			(result) => {
-				if (read === latestRead.current) setLoaded({ threadId, suggestion: result.suggestion });
+				if (read === latestRead.current && !pending) setLoaded({ threadId, suggestion: result.suggestion });
 			},
 			() => {},
 		);
-	}, [rpc, threadId]);
+	}, [rpc, threadId, pending]);
 	const clear = useCallback(() => {
 		latestRead.current += 1;
 		setLoaded({ threadId, suggestion: null });
@@ -74,12 +75,13 @@ function useSuggestion(threadId: string, isRunning: boolean) {
 	// earlier turn suggested, and its end and a reconnection read again.
 	const connection = useRealtimeConnectionState();
 	useEffect(() => {
-		if (isRunning) clear();
-		else refetch();
-	}, [refetch, clear, isRunning, connection]);
+		if (isRunning || pending) clear();
+		// On reload the first read discards a stored suggestion if a question is open.
+		if (!isRunning) refetch();
+	}, [refetch, clear, isRunning, pending, connection]);
 	useRealtime(SUGGESTION_CHANGED, (payload) => {
 		const changed = (payload as { threadId?: unknown } | null)?.threadId;
-		if (changed === threadId) refetch();
+		if (!pending && changed === threadId) refetch();
 	});
 	const dismiss = useCallback(() => {
 		clear();
@@ -287,7 +289,9 @@ function SuggestionCards({
 }
 
 export function Suggestions({ threadId, composer }: { threadId: string; composer: PluginComposerApi }) {
-	const { suggestion, isLoaded, dismiss } = useSuggestion(threadId, composer.isRunning);
+	const { threads } = useSidebarThreads();
+	const pending = threads.find((thread) => thread.id === threadId)?.hasPendingInteraction ?? false;
+	const { suggestion, isLoaded, dismiss } = useSuggestion(threadId, composer.isRunning, pending);
 	const settings = useSettings().values;
 	const cards = settings?.display !== "ghost";
 	const ghost = settings?.display === "ghost" || settings?.display === "both";
@@ -299,7 +303,7 @@ export function Suggestions({ threadId, composer }: { threadId: string; composer
 	/** A clicked card's text, in the draft and waiting for bb to allow the submit. */
 	const [pendingSend, setPendingSend] = useState<string | null>(null);
 	const best = suggestion?.texts[0] ?? null;
-	const available = suggestion !== null && !composer.isRunning;
+	const available = suggestion !== null && !composer.isRunning && !pending;
 	/** The empty composer offers the best suggestion: grey text, Tab, →, Space and swipe act on it. */
 	const offered = available && armed && composer.isEmpty;
 	/** Stricter than isEmpty, which ignores whitespace: a space after typed whitespace is the user's own. */
@@ -351,13 +355,15 @@ export function Suggestions({ threadId, composer }: { threadId: string; composer
 	// rendered the picked text it rejects a submit as an empty draft.
 	const { isSubmittingBlocked } = composer;
 	useEffect(() => {
-		if (pendingSend === null || draftText !== pendingSend || isSubmittingBlocked) return;
+		if (pendingSend === null) return;
+		if (pending) return setPendingSend(null);
+		if (draftText !== pendingSend || isSubmittingBlocked) return;
 		setPendingSend(null);
 		composer.submit({ experimental_data: null }).catch((error: unknown) => {
 			console.warn("[next-prompt] could not send the suggestion", error);
 			composer.focus();
 		});
-	}, [pendingSend, draftText, isSubmittingBlocked, composer]);
+	}, [pendingSend, pending, draftText, isSubmittingBlocked, composer]);
 
 	// Blocked for another reason: leave the text in the draft rather than send it later, unexpectedly.
 	useEffect(() => {

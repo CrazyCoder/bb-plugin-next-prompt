@@ -303,6 +303,10 @@ export default async function plugin(bb: BbPluginApi) {
 		if (suggestions.delete(threadId)) publish(threadId);
 	};
 
+	// A turn can finish while a plugin's question is still open.
+	const hasPendingInteraction = async (threadId: string, signal?: AbortSignal) =>
+		(await bb.sdk.threads.interactions.list({ threadId, signal })).length > 0;
+
 	const readConversation = async (
 		threadId: string,
 		signal?: AbortSignal,
@@ -350,6 +354,12 @@ export default async function plugin(bb: BbPluginApi) {
 		if (outerSignal) signals.push(outerSignal);
 		const signal = AbortSignal.any(signals);
 		try {
+			const pending = await hasPendingInteraction(threadId, signal);
+			if (inFlight.get(threadId) !== controller) return { reason: "superseded" };
+			if (pending) {
+				clear(threadId);
+				return { reason: "skipped: pending interaction" };
+			}
 			const { messages, prompt } = await readConversation(threadId, signal);
 			if (!prompt) return { reason: "no completed exchange" };
 			if (options.automatic && lastAnswer(messages).length < MIN_ANSWER_CHARS) return { reason: "skipped: short answer" };
@@ -420,7 +430,8 @@ export default async function plugin(bb: BbPluginApi) {
 			return null;
 		}
 		const thread = await bb.sdk.threads.get({ threadId });
-		const prompt = thread.status === "idle" ? (await readConversation(threadId)).prompt : undefined;
+		const eligible = thread.status === "idle" && !(await hasPendingInteraction(threadId));
+		const prompt = eligible ? (await readConversation(threadId)).prompt : undefined;
 		// The thread moved on during the check; clear() has dropped the record.
 		if (epoch(threadId) !== start) return suggestions.get(threadId) ?? null;
 		restored.add(threadId);
@@ -452,6 +463,7 @@ export default async function plugin(bb: BbPluginApi) {
 		}
 		void generate(thread.id, { automatic: true }).then((result) => record(thread.id, outcomeOf(result)));
 	});
+	bb.events.on("interaction.pending", ({ thread }) => clear(thread.id));
 	bb.events.on("thread.active", ({ thread }) => {
 		turnStarts.set(thread.id, Date.now());
 		clear(thread.id);

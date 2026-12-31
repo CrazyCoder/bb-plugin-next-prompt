@@ -4,6 +4,12 @@ import { createFakePluginHost, makeThreadResponse, type FakePluginHost } from "@
 import plugin from "../server.ts";
 
 const T = "thr_1";
+const question = {
+	id: "input_1", threadId: T, turnId: null, createdAt: 1,
+	origin: { kind: "plugin", pluginId: "some-plugin", rendererId: "question" },
+	payload: { kind: "plugin", title: "Choose", data: null },
+	status: "pending", statusReason: null, resolution: null, resolvedAt: null,
+} as const;
 const conversation = (reply: string) => [
 	{ kind: "conversation", role: "user", id: "u1", threadId: T, text: "fix the bug, then run the tests" },
 	{ kind: "conversation", role: "assistant", id: "a1", threadId: T, text: reply },
@@ -11,6 +17,7 @@ const conversation = (reply: string) => [
 
 let rows: unknown[];
 let children: { status: string; createdAt: number; archivedAt?: number }[];
+let pending: boolean;
 let replies: string[];
 let requests: number;
 /** When set, timeline and list calls wait for it, so a test can act mid-request. */
@@ -31,6 +38,7 @@ function hold(): () => void {
 beforeEach(() => {
 	rows = conversation("Fixed it. Should I run the tests?");
 	children = [];
+	pending = false;
 	gate = null;
 	replies = [];
 	requests = 0;
@@ -50,6 +58,7 @@ function host(): FakePluginHost {
 		settings: { apiFormat: "anthropic", apiModel: "test-model" },
 		sdk: {
 			threads: {
+				interactions: { list: async () => pending ? [question] : [] },
 				timeline: async () => {
 					await gate;
 					return { rows, timelinePage: { hasOlderRows: false, olderCursor: null } };
@@ -219,6 +228,7 @@ test("a worker thread is told to answer with the JSON the library reads", async 
 		pluginId: "next-prompt",
 		sdk: {
 			threads: {
+				interactions: { list: async () => [] },
 				timeline: async () => ({ rows, timelinePage: { hasOlderRows: false, olderCursor: null } }),
 				list: async () => [],
 				get: async () => makeThreadResponse({ id: T, status: "idle" }),
@@ -269,6 +279,57 @@ test("a record in the old one-text format is dropped and the thread asks again",
 	await idle(second);
 	assert.equal(requests, 2);
 	assert.equal(await shown(second), "run the tests");
+});
+
+test("an idle thread waiting for input makes no model request and resumes next turn", async () => {
+	const current = host();
+	await plugin(current.bb);
+	pending = true;
+	await idle(current);
+	assert.equal(await lastOutcome(current), "skipped: pending interaction");
+	assert.equal((await current.harness.runCli(["suggest", T])).exitCode, 1);
+	assert.equal(requests, 0);
+	pending = false;
+	assert.equal(await shown(current), null);
+	await current.harness.emitThreadEvent("thread.active", { thread: makeThreadResponse({ id: T, status: "active" }) });
+	replies.push('{"suggestion": "run the tests"}');
+	await idle(current);
+	assert.equal(await shown(current), "run the tests");
+});
+
+test("a pending interaction drops a ready suggestion, including across reloads", async () => {
+	const current = host();
+	await plugin(current.bb);
+	replies.push('{"suggestion": "run the tests"}');
+	await idle(current);
+	assert.equal(await shown(current), "run the tests");
+	await current.harness.emitThreadEvent("interaction.pending", { thread: makeThreadResponse({ id: T }), interaction: question });
+	assert.equal(await shown(current), null);
+	assert.equal(await shown(await current.harness.reload(plugin)), null);
+});
+
+test("a question opened while offline prevents restoring the stored suggestion", async () => {
+	const current = host();
+	await plugin(current.bb);
+	replies.push('{"suggestion": "run the tests"}');
+	await idle(current);
+	pending = true;
+	const second = await current.harness.reload(plugin);
+	assert.equal(await shown(second), null);
+	pending = false;
+	assert.equal(await shown(await second.harness.reload(plugin)), null);
+});
+
+test("an interaction during generation discards even a late model response", async () => {
+	const current = host();
+	await plugin(current.bb);
+	globalThis.fetch = async () => {
+		await current.harness.emitThreadEvent("interaction.pending", { thread: makeThreadResponse({ id: T }), interaction: question });
+		return Response.json({ content: [{ type: "text", text: '{"suggestion":"run the tests"}' }] });
+	};
+	await idle(current);
+	assert.equal(await lastOutcome(current), "superseded");
+	assert.equal(await shown(current), null);
 });
 
 test("skips a parent whose turn started a child that still runs", async () => {

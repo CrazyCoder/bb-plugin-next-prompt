@@ -30,10 +30,10 @@ edit the draft or pick one, and a click replaces the text with the card's.
 Dismissing them, or a new turn, takes the unedited text out again.
 
 Suggestions are display-only. The plugin writes nothing into the thread or the
-agent's context, and a new turn, a failure, archiving or deleting the thread
-discards the current suggestions. Until then they survive a plugin reload or a
-bb restart, and so does a dismissal: an unchanged conversation gets neither a
-new request nor the dismissed suggestions back.
+agent's context. It discards suggestions when a turn starts or fails, when bb
+requests input or when you archive or delete the thread. Suggestions and
+dismissals survive a plugin reload or a bb restart. An unchanged conversation
+gets neither a new request nor the dismissed suggestions back.
 
 The prompt, the transcript excerpt and the reply checks come from
 [next-prompt-core](https://github.com/CrazyCoder/next-prompt-core), shared with
@@ -60,8 +60,13 @@ messages, threads whose last turn failed, and parents whose last turn started a
 child thread that is still queued, starting or running (the parent usually runs
 again when the child reports back, and gets a suggestion then) get no
 suggestion. A child of an earlier turn does not count, so a coordinator with
-long-running workers gets suggestions. `bb next-prompt suggest` still works on
-any idle thread.
+long-running workers gets suggestions.
+
+When bb asks for an answer or approval, Next Prompt cancels any request in
+progress and removes its cards, grey text and unedited prefill. It keeps your
+edits. While the question is open, the plugin skips automatic suggestions and
+declines `bb next-prompt suggest`. Closing the question does not bring back old
+suggestions. Automatic suggestions resume after the next turn.
 
 What to suggest is the prompt's decision. The model answers with JSON,
 `{"suggestions": [...]}`, best first, and an empty list when the user can just
@@ -153,10 +158,11 @@ Inside a bb thread the thread id defaults to the current thread. With `--json`,
 requests showed nothing: `none` (the model chose silence), `filtered` (a reply
 that failed the checks, with its text), `timed out`, `cancelled` (the thread
 moved on first), `skipped: short answer`, `skipped: queued messages`,
-`skipped: child threads running`, `unchanged: dismissed earlier` or
-`unchanged: silent earlier` (the stored result for the same conversation), or
-`failed` with the error. `suggest` ignores the stored result and the answer's
-length, and always asks the model.
+`skipped: pending interaction`, `skipped: child threads running`,
+`unchanged: dismissed earlier` or `unchanged: silent earlier` (the stored result
+for the same conversation), or `failed` with the error. `suggest` ignores the
+stored result and the answer's length, but requires an idle thread with no
+pending interaction.
 
 ## Install
 
